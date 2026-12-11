@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>K 线图集 · Mengke</title>
+<style>
+*{box-sizing:border-box}body{font:16px/1.55 "Inter","Microsoft YaHei",sans-serif;color:#202922;background:#fbfbf8;margin:0}main{max-width:1130px;margin:auto;padding:32px 24px}h1{font-size:32px;font-weight:650;margin:0 0 .4em}p{margin:8px 0 18px}form{display:flex;gap:8px;flex-wrap:wrap;margin:24px 0 12px}input,select,button{font:inherit;border:1px solid #afbab0;border-radius:6px;padding:8px 12px;background:white;color:inherit}button{background:#23483a;color:white;cursor:pointer}a{color:#315c49}canvas{display:block;width:100%;height:auto;background:white;border:1px solid #d7ddd7;margin:14px 0}small{display:block;color:#576158}#matches button{background:#eef2ec;color:#23483a;margin:4px;font-size:14px}footer{border-top:1px solid #d7ddd7;margin-top:22px;padding-top:12px;font-size:14px}#marketNote{font-size:15px}button:focus,input:focus,select:focus{outline:2px solid #617f73}
+</style><main><h1>K 线图集</h1><p id="marketNote" aria-live="polite">读取最新快照…</p>
+<form id="form"><select id="pool" aria-label="市场或股票池"><option value="csi300">沪深 300</option><option value="cn">A 股</option><option value="us">美股证券</option></select><input id="query" aria-label="证券代码或名称" placeholder="证券代码或名称" autocomplete="off"><button>查图</button></form>
+<div id="matches"></div><strong id="status" aria-live="polite"></strong><canvas id="chart" hidden></canvas><small id="legend"></small><footer><a id="original" hidden>打开整张拼图</a>　<a href="manifest.json">图集索引 JSON</a></footer></main>
+<script>
+const $=id=>document.getElementById(id);const pools=$('pool'),q=$('query');
+let manifest,rows=[],market,catalogCache=new Map(),ticket=0;
+function parseCsv(s){let rows=[],r=[],v='',quoted=false;for(let i=0;i<s.length;i++){let c=s[i];if(c==='"'){if(quoted&&s[i+1]==='"'){v+='"';i++}else quoted=!quoted}else if(c===','&&!quoted){r.push(v);v=''}else if(c==='\n'&&!quoted){r.push(v);rows.push(r);r=[];v=''}else if(c!=='\r'||quoted)v+=c}if(r.length||v){r.push(v);rows.push(r)}return rows}
+async function get(url){const r=await fetch(url,{cache:'no-cache'});if(!r.ok)throw Error('读取失败 '+r.status+' '+url);return r}
+async function change(){const id=++ticket;const pool=pools.value;let m=manifest.markets[pool==='us'?'us':'cn'];const catalog=pool==='csi300'?m.csi300?.catalog:m.catalog;
+ if(!catalog){$('status').textContent='本期缺少对应日期的成分表';rows=[];return}
+ if(!catalogCache.has(catalog)){let res=await get(catalog);let s=catalog.endsWith('.gz')?await new Response(res.body.pipeThrough(new DecompressionStream('gzip'))).text():await res.text();let [h,...items]=parseCsv(s);catalogCache.set(catalog,items.map(a=>Object.fromEntries(h.map((k,i)=>[k,a[i]]))))}
+ if(id!==ticket)return;market=m;rows=catalogCache.get(catalog);$('marketNote').textContent='行情截至 '+m.as_of+'　|　'+(pool==='csi300'?m.csi300.count:m.count).toLocaleString()+' 只证券　|　最近 252 个交易日';await search()}
+async function select(row){const id=++ticket;let src=market.sheets[Number(row.sheet)];const img=await createImageBitmap(await (await get(src)).blob());if(id!==ticket){img.close();return}
+ let [w,h]=manifest.cell;let slot=+row.slot,x=slot%manifest.columns*w,y=Math.floor(slot/manifest.columns)*h;let c=$('chart');c.hidden=false;c.width=w;c.height=h;c.getContext('2d').drawImage(img,x,y,w,h,0,0,w,h);img.close();
+ $('status').textContent=row.code+' '+row.name+'  ·  '+row.last+'  ·  '+row.bars+' 根有效日线';$('legend').textContent='左图为全年窗口，右图放大最近 42 个交易日。红涨绿跌，下方为成交量，蓝线为 20 日均线，棕线为 60 日均线。价格为不复权对数坐标，上沿棕点提示价格跳变。';$('original').href=src;$('original').hidden=false;
+ const u=new URL(location);u.searchParams.set('pool',pools.value);u.searchParams.set('code',row.code);history.replaceState(null,'',u)}
+async function search(){const term=q.value.trim().toUpperCase(),m=$('matches');m.replaceChildren();$('chart').hidden=true;$('original').hidden=true;$('legend').textContent='';let exact=rows.find(x=>x.code.toUpperCase()===term||x.code.split('.')[0]===term||x.name===term);
+ if(exact){await select(exact);return}let rs=term?rows.filter(x=>(x.code+' '+x.name).toUpperCase().includes(term)):rows.slice(0,12);$('status').textContent=term?'匹配 '+rs.length+' 只':'选择证券查看原图';for(const r of rs.slice(0,30)){const b=document.createElement('button');b.textContent=r.code+' '+r.name;b.onclick=()=>{q.value=r.code;search().catch(err)};m.append(b)}}
+function err(e){$('status').textContent=e.message}
+$('form').onsubmit=e=>{e.preventDefault();search().catch(err)};pools.onchange=()=>{q.value='';change().catch(err)};
+(async()=>{manifest=await(await get('manifest.json')).json();let u=new URL(location);if(['cn','us','csi300'].includes(u.searchParams.get('pool')))pools.value=u.searchParams.get('pool');q.value=u.searchParams.get('code')||'';await change()})().catch(err)
+</script></html>
