@@ -1,0 +1,4 @@
+[submodule "kline-atlas"]
+	path = kline-atlas
+	url = https://github.com/mengke25/mengke25.github.io.git
+	branch = kline-atlas-data
