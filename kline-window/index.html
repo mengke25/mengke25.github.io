@@ -1,0 +1,487 @@
+<!doctype html>
+<html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>K 线图集 · Mengke</title>
+<style>
+#chart[hidden],#original[hidden]{display:none}
+*{box-sizing:border-box}body{font:16px/1.55 "Inter","Microsoft YaHei",sans-serif;color:#202922;background:#fbfbf8;margin:0}main{max-width:1130px;margin:auto;padding:32px 24px}h1{font-size:32px;font-weight:650;margin:0 0 .4em}p{margin:8px 0 18px}form{display:flex;gap:8px;flex-wrap:wrap;margin:24px 0 12px}input,select,button{font:inherit;border:1px solid #afbab0;border-radius:6px;padding:8px 12px;background:white;color:inherit}button{background:#23483a;color:white;cursor:pointer}a{color:#315c49}canvas{display:block;width:100%;height:auto;background:white;border:1px solid #d7ddd7;margin:14px 0}small{display:block;color:#576158}#matches button{background:#eef2ec;color:#23483a;margin:4px;font-size:14px}footer{border-top:1px solid #d7ddd7;margin-top:22px;padding-top:12px;font-size:14px}#marketNote{font-size:15px}button:focus,input:focus,select:focus{outline:2px solid #617f73}
+</style><main><h1>K 线图集</h1><p id="marketNote" aria-live="polite">读取最新快照…</p>
+<form id="form"><select id="pool" aria-label="市场或股票池"><option value="csi300">沪深 300</option><option value="cn">A 股</option><option value="us">美股证券</option></select><input id="query" aria-label="证券代码或名称" placeholder="证券代码或名称" autocomplete="off"><button>查图</button></form>
+<div id="matches"></div><strong id="status" aria-live="polite"></strong><canvas id="chart" hidden></canvas><small id="legend"></small><footer><a id="original" hidden>打开整张拼图</a>　<a href="manifest.json">图集索引 JSON</a></footer></main>
+<script>
+const quoteRoot = location.pathname.replace(/\/kline-window(?:\/index\.html|\/)?$/, '/kline-atlas/');
+if (quoteRoot !== location.pathname) {
+  const base = document.createElement('base');base.href=quoteRoot;document.head.append(base);
+}
+const $ = id => document.getElementById(id);
+const pools = $('pool'), query = $('query'), raw = $('chart');
+const catalogs = new Map();
+let manifest, market, rows = [], catalogVersion = 0, selectionVersion = 0;
+
+function parseCsv(s) {
+  const rows=[]; let row=[], value='', quoted=false;
+  for(let i=0;i<s.length;i++){
+    const c=s[i];
+    if(c==='"'){if(quoted&&s[i+1]==='"'){value+='"';i++;}else quoted=!quoted;}
+    else if(c===','&&!quoted){row.push(value);value='';}
+    else if(c==='\n'&&!quoted){row.push(value);rows.push(row);row=[];value='';}
+    else if(c!=='\r'||quoted)value+=c;
+  }
+  if(row.length||value){row.push(value);rows.push(row);}return rows;
+}
+async function get(path) {
+  const res=await fetch(path,{cache:path==='manifest.json'?'no-cache':'default'});
+  if(!res.ok)throw Error('读取失败 '+res.status+' '+path);return res;
+}
+function clearSelection(){
+  selectionVersion++;
+  raw.atlasWindowSource=null;raw.hidden=true;$('original').hidden=true;$('legend').textContent='';
+  document.dispatchEvent(new Event('kline:window-clear'));
+}
+async function readCatalog(path){
+  if(catalogs.has(path))return catalogs.get(path);
+  const task=(async()=>{
+    const response=await get(path);
+    const csv=path.endsWith('.gz')?await new Response(response.body.pipeThrough(new DecompressionStream('gzip'))).text():await response.text();
+    const [header,...body]=parseCsv(csv);
+    return body.filter(a=>a.length===header.length).map(a=>Object.fromEntries(header.map((key,i)=>[key,a[i]])));
+  })();
+  catalogs.set(path,task);
+  try{return await task;}catch(e){if(catalogs.get(path)===task)catalogs.delete(path);throw e;}
+}
+async function change(){
+  const id=++catalogVersion, pool=pools.value;
+  clearSelection();rows=[];market=null;$('matches').replaceChildren();
+  const m=manifest.markets[pool==='us'?'us':'cn'], group=pool==='csi300'?m.csi300:m;
+  $('marketNote').textContent='正在读取市场目录…';$('status').textContent='';
+  if(!group){$('marketNote').textContent='本期缺少对应日期的成分表';return;}
+  let members;
+  try{members=await readCatalog(group.catalog);}catch(e){if(id===catalogVersion)fail(e);return;}
+  if(id!==catalogVersion)return;
+  market=m;rows=members;$('marketNote').textContent='行情截至 '+m.as_of+'　|　'+group.count.toLocaleString()+' 只证券　|　最近 '+m.sessions.length+' 个交易日';
+  await search();
+}
+async function loadImage(path){
+  const blob=await (await get(path)).blob();
+  if(typeof createImageBitmap==='function'){
+    const bitmap=await createImageBitmap(blob);return {image:bitmap,release:()=>bitmap.close()};
+  }
+  const url=URL.createObjectURL(blob),image=new Image();
+  try{await new Promise((ok,no)=>{image.onload=ok;image.onerror=no;image.src=url;});return {image,release:()=>URL.revokeObjectURL(url)};}
+  catch(e){URL.revokeObjectURL(url);throw e;}
+}
+async function select(row,id){
+  const m=market, pool=pools.value, src=m.sheets[Number(row.sheet)];
+  $('status').textContent='正在读取 '+row.code+'…';
+  let result;
+  try{
+    result=await loadImage(src);if(id!==selectionVersion)return;
+    const [w,h]=manifest.cell, slot=Number(row.slot), x=slot%manifest.columns*w, y=Math.floor(slot/manifest.columns)*h;
+    raw.width=w;raw.height=h;raw.getContext('2d').drawImage(result.image,x,y,w,h,0,0,w,h);raw.hidden=false;
+    $('status').textContent=[row.code,row.name].filter(Boolean).join(' ')+'  ·  '+row.last+'  ·  '+row.bars+' 根有效日线';
+    $('legend').textContent='左图为全年窗口，右图为最近 42 个交易日。红涨绿跌，下方为成交量，蓝线为 20 日均线，棕线为 60 日均线。价格为不复权对数坐标，上沿棕点提示价格跳变。';
+    $('original').href=src;$('original').hidden=false;
+    const url=new URL(location.href);url.searchParams.set('pool',pool);url.searchParams.set('code',row.code);history.replaceState(null,'',url);
+    raw.atlasWindowSource={days:m.sessions,code:row.code};
+    document.dispatchEvent(new Event('kline:window-ready'));
+  }catch(e){if(id===selectionVersion)fail(e);}finally{result?.release();}
+}
+async function search(){
+  clearSelection();const id=selectionVersion, term=query.value.trim().toUpperCase(), matches=$('matches');
+  matches.replaceChildren();
+  if(!market)return;
+  const exact=term&&rows.find(x=>x.code.toUpperCase()===term||x.code.split('.')[0]===term||x.name===term);
+  if(exact){await select(exact,id);return;}
+  const filtered=term?rows.filter(x=>(x.code+' '+x.name).toUpperCase().includes(term)):rows.slice(0,12);
+  $('status').textContent=term?'匹配 '+filtered.length+' 只':'选择证券查看 K 线';
+  for(const row of filtered.slice(0,30)){const b=document.createElement('button');b.type='button';b.textContent=[row.code,row.name].filter(Boolean).join(' ');b.onclick=()=>{query.value=row.code;search().catch(fail);};matches.append(b);}
+}
+function fail(e){$('status').textContent=e?.message||'读取图集失败。';}
+$('form').onsubmit=e=>{e.preventDefault();search().catch(fail);};
+pools.onchange=()=>{query.value='';if(manifest)change().catch(fail);};
+(async()=>{manifest=await(await get('manifest.json')).json();const u=new URL(location.href);
+  if(['cn','us','csi300'].includes(u.searchParams.get('pool')))pools.value=u.searchParams.get('pool');
+  query.value=u.searchParams.get('code')||'';await change();
+})().catch(fail);
+</script>
+<script id="window-viewer">
+/* K-line atlas · read the published lossless image once, then select market sessions locally. */
+(() => {
+  'use strict';
+
+  const style = {
+    up: '#b33839', down: '#12725a', flat: '#26312f',
+    ma20: '#386f9e', ma60: '#a16a23', grid: '#e3e8e4', muted: '#55675e'
+  };
+  const colors = {up: 0xbf353a, down: 0x10745a, flat: 0x1e272f, axis: 0x676e71, ma20: 0x376ba0, ma60: 0xb0711b};
+  const topY = 36, bottomY = 155, volumeTop = 160, volumeBottom = 185;
+  const layouts = {
+    year: {first: 8, step: 3, offset: 1, labelX: 766, labelWidth: 46, length: 252},
+    short: {first: 815, step: 5, offset: 2, labelX: 1027, labelWidth: 54, length: 42}
+  };
+  // Column masks for the small numerals printed on the atlas. Unknown fonts retain their original ticks.
+  const glyph = [
+    ['0',[504,780,516,780,504]], ['1',[8,8,1020]], ['2',[772,644,580,568]], ['3',[776,548,548,472]],
+    ['4',[128,224,144,136,1020,128]], ['5',[316,548,548,452]], ['6',[496,556,548,548,448]],
+    ['7',[4,900,116,12]], ['8',[472,548,548,548,472]], ['9',[568,580,580,324,248]], ['.',[512]]
+  ];
+  const glyphByFirst = new Map(glyph.map(entry => [entry[1][0], entry]));
+  const clamp = (v, low, high) => Math.max(low, Math.min(high, v));
+
+  function lowerBound(days, value) {
+    let lo = 0, hi = days.length;
+    while (lo < hi) {
+      const mid = (lo + hi) >>> 1;
+      if (days[mid] < value) lo = mid + 1;
+      else hi = mid;
+    }
+    return lo;
+  }
+
+  function validDate(value) {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(value || '')) return false;
+    const d = new Date(value + 'T00:00:00Z');
+    return Number.isFinite(d.getTime()) && d.toISOString().slice(0,10) === value;
+  }
+
+  function rangeFor(days, options = {}) {
+    const end = days.length - 1;
+    if (end < 0) throw Error('这个市场还没有可用的交易日。');
+    const count = options.days == null || options.days === '' ? Math.min(42, days.length) : Number(options.days);
+    if (!Number.isInteger(count) || count < 1 || count > days.length)
+      throw Error('请输入 1 到 ' + days.length + ' 之间的整数交易日数。');
+    const {from, to} = options;
+    if ((from && !validDate(from)) || (to && !validDate(to))) throw Error('请输入有效的年月日。');
+    if (from && to && from > to) throw Error('起始日期应早于或等于结束日期。');
+    let last = end;
+    if (to) {
+      const i = lowerBound(days, to);
+      last = days[i] === to ? i : i - 1;
+    }
+    const first = from ? lowerBound(days, from) : Math.max(0, last - count + 1);
+    if (last < 0 || first > end || first > last) throw Error('所选日期内没有已收录的交易日。');
+    return {first, last, recent: !from && !to};
+  }
+
+  function readScaleLabel(rgb, layout, tickY) {
+    const cols = [];
+    for (let x = layout.labelX; x < layout.labelX + layout.labelWidth; x++) {
+      let mask = 0;
+      for (let bit = 0; bit < 13; bit++) if (rgb(x, tickY - 5 + bit) === colors.axis) mask |= 1 << bit;
+      cols.push(mask);
+    }
+    let s = '';
+    for (let at = 0; at < cols.length;) {
+      if (!cols[at]) { at++; continue; }
+      const entry = glyphByFirst.get(cols[at]);
+      if (!entry || !entry[1].every((c, i) => cols[at+i] === c)) return null;
+      s += entry[0];
+      at += entry[1].length;
+    }
+    return /^\d+(?:\.\d+)?$/.test(s) && Number(s) > 0 ? Number(s) : null;
+  }
+
+  function readPanel(rgb, layout) {
+    // Empty panels contain a short dark text message in the plot area, without a price grid.
+    let gridPixels = 0;
+    for (const y of [topY,96,bottomY]) for (let x = layout.first; x < layout.first + layout.step * layout.length; x++) {
+      if (rgb(x,y) === 0xe0e5e6) gridPixels++;
+    }
+    if (!gridPixels) {
+      const bars = Array.from({length:layout.length}, () => ({high:null,low:null,bodyTop:null,bodyBottom:null,ma20:null,ma60:null,volume:0,dir:'flat'}));
+      return {layout,bars,scale:null,plotted:false};
+    }
+    const ticks = [topY,96,bottomY].map(y => readScaleLabel(rgb, layout, y));
+    const [hi,mid,lo] = ticks;
+    const reliable = lo > 0 && hi >= mid && mid >= lo && hi > lo &&
+      Math.abs(Math.log(mid) - (Math.log(hi) + Math.log(lo)) / 2) < .025;
+    const bars = [];
+    for (let i = 0; i < layout.length; i++) {
+      const center = layout.first + i * layout.step + layout.offset;
+      const side = layout.step === 3 ? [center,center+1] : [center-1,center,center+1];
+      let wickTop = Infinity, wickBottom = -Infinity, bodyTop = Infinity, bodyBottom = -Infinity;
+      let up = 0, down = 0, flat = 0;
+      for (let y = topY; y <= bottomY; y++) for (const x of side) {
+        const c = rgb(x,y);
+        if (c === colors.up) up++; else if (c === colors.down) down++;
+        else if (c === colors.flat) flat++; else continue;
+        wickTop = Math.min(y, wickTop); wickBottom = Math.max(y, wickBottom);
+        if (x !== center) { bodyTop = Math.min(y, bodyTop); bodyBottom = Math.max(y, bodyBottom); }
+      }
+      function movingAverage(color) {
+        for (const x of [center,center+1,center-1]) {
+          let low = Infinity, high = -Infinity;
+          for (let y = topY; y <= bottomY; y++) if (rgb(x,y) === color) {
+            low = Math.min(low,y); high = y;
+          }
+          if (Number.isFinite(low)) return (low+high)/2;
+        }
+        return null;
+      }
+      let volume = 0, volColor = null;
+      for (let y = volumeTop; y <= volumeBottom; y++) {
+        const c = rgb(center,y);
+        if (c === colors.up || c === colors.down || c === colors.flat) {
+          if (!volume) volume = volumeBottom-y+1;
+          volColor = c;
+        }
+      }
+      const dir = up || down || flat ? (up >= down && up >= flat ? 'up' : down >= flat ? 'down' : 'flat')
+        : volColor === colors.up ? 'up' : volColor === colors.down ? 'down' : 'flat';
+      bars.push({high:Number.isFinite(wickTop)?wickTop:null, low:Number.isFinite(wickBottom)?wickBottom:null,
+        bodyTop:Number.isFinite(bodyTop)?bodyTop:null, bodyBottom:Number.isFinite(bodyBottom)?bodyBottom:null,
+        ma20:movingAverage(colors.ma20), ma60:movingAverage(colors.ma60), volume, dir});
+    }
+    return {layout,bars, scale:reliable?{hi,lo}:null,plotted:true};
+  }
+
+  function priceAt(panel, y) {
+    const {hi,lo} = panel.scale;
+    return Math.exp(Math.log(hi) + (y-topY)/(bottomY-topY)*(Math.log(lo)-Math.log(hi)));
+  }
+
+  function numberLabel(n) {
+    return n >= 100000 || n < .001 ? n.toExponential(2) : Number(n.toPrecision(4)).toString();
+  }
+
+  function choosePanel(model, first) {
+    const shift = model.days.length - model.short.bars.length;
+    return first >= shift && model.short.plotted ? {panel:model.short, offset:shift} : {panel:model.year, offset:0};
+  }
+
+  function bounds(panel, visible) {
+    if (!panel.scale) return [topY,bottomY];
+    let low = Infinity, high = -Infinity;
+    for (const b of visible) for (const v of [b.high,b.low,b.ma20,b.ma60]) if (v != null) {
+      low = Math.min(low,v); high = Math.max(high,v);
+    }
+    if (!Number.isFinite(low)) return [topY,bottomY];
+    const padding = Math.max(2, (high-low)*.07, (8-(high-low))/2);
+    return [Math.max(topY,low-padding),Math.min(bottomY,high+padding)];
+  }
+
+  function chartSize(canvas, height) {
+    const width = Math.max(240, Math.floor(canvas.getBoundingClientRect().width || 860));
+    const ratio = Math.min(2, window.devicePixelRatio || 1);
+    const bw = Math.round(width*ratio), bh = Math.round(height*ratio);
+    if (canvas.width !== bw || canvas.height !== bh) { canvas.width=bw; canvas.height=bh; }
+    const ctx = canvas.getContext('2d');
+    ctx.setTransform(bw/width, 0, 0, bh/height, 0, 0);
+    ctx.clearRect(0,0,width,height);
+    return {ctx,width,height};
+  }
+
+  function paintChart(canvas, model, range) {
+    const {ctx,width,height} = chartSize(canvas, 310);
+    const {panel,offset} = choosePanel(model, range.first);
+    const bars = panel.bars.slice(range.first-offset, range.last-offset+1);
+    const [upper,lower] = bounds(panel,bars);
+    const left=10, right=width-62, top=18, floor=214, volTop=233, volFloor=269;
+    const step=(right-left)/bars.length, body=Math.max(1,Math.min(15,step*.60));
+    const y = v => top+(v-upper)/(lower-upper)*(floor-top);
+    const x = i => left+(i+.5)*step;
+    ctx.font='11px Inter, system-ui, sans-serif'; ctx.textBaseline='middle';
+    const gridCount = panel.scale ? 4 : 2;
+    for (let i=0;i<=gridCount;i++) {
+      const py = panel.scale ? top+(floor-top)*i/gridCount : y([topY,96,bottomY][i]);
+      ctx.strokeStyle=style.grid; ctx.lineWidth=1; ctx.beginPath(); ctx.moveTo(left,py+.5);ctx.lineTo(right,py+.5);ctx.stroke();
+      if (panel.scale) {
+        ctx.fillStyle=style.muted;ctx.textAlign='left';ctx.fillText(numberLabel(priceAt(panel,upper+(lower-upper)*i/gridCount)),right+6,py);
+      } else {
+        const sy=[topY,96,bottomY][i];ctx.imageSmoothingEnabled=false;
+        ctx.drawImage(model.original,panel.layout.labelX,sy-5,panel.layout.labelWidth,13,right+4,py-6.5,panel.layout.labelWidth,13);
+      }
+    }
+    let vmax=0, count=0;
+    for (const b of bars) vmax=Math.max(vmax,b.volume);
+    bars.forEach((b,i)=>{
+      const px=x(i);ctx.strokeStyle=style[b.dir];ctx.fillStyle=style[b.dir];
+      if (b.high!=null) {
+        count++;ctx.lineWidth=Math.min(1.5,Math.max(.8,step*.18));ctx.beginPath();ctx.moveTo(px,y(b.high));ctx.lineTo(px,y(b.low));ctx.stroke();
+        if (b.bodyTop!=null) ctx.fillRect(px-body/2,y(b.bodyTop),body,Math.max(1,y(b.bodyBottom)-y(b.bodyTop)));
+        else if (b.high===b.low) ctx.fillRect(px-.65,y(b.high),1.3,1);
+      }
+      if (b.volume && vmax) {const h=(volFloor-volTop)*b.volume/vmax;ctx.globalAlpha=.62;ctx.fillRect(px-body/2,volFloor-h,body,h);ctx.globalAlpha=1;}
+    });
+    for (const key of ['ma20','ma60']) {
+      ctx.strokeStyle=style[key];ctx.lineWidth=1.25;ctx.beginPath();let previous=false;
+      bars.forEach((b,i)=>{const v=b[key];if(v==null){previous=false;return;}
+        if(previous)ctx.lineTo(x(i),y(v));else ctx.moveTo(x(i),y(v));previous=true;});ctx.stroke();
+    }
+    if (!count) {ctx.fillStyle=style.muted;ctx.font='14px system-ui, sans-serif';ctx.textAlign='center';ctx.fillText('该区间没有可见 K 线',(left+right)/2,(top+floor)/2);}
+    ctx.strokeStyle=style.grid;ctx.beginPath();ctx.moveTo(left,volFloor+.5);ctx.lineTo(right,volFloor+.5);ctx.stroke();
+    ctx.fillStyle=style.muted;ctx.textAlign='left';ctx.font='10px system-ui, sans-serif';ctx.fillText('相对量',right+6,(volTop+volFloor)/2);
+    ctx.font='11px Inter, system-ui, sans-serif';
+    const labels=bars.length===1?1:Math.min(bars.length,width>600?5:3);
+    for(let i=0;i<labels;i++){const n=labels===1?0:Math.round(i*(bars.length-1)/(labels-1));
+      ctx.textAlign=labels===1?'center':i===0?'left':i===labels-1?'right':'center';
+      const px=labels===1?x(0):i===0?left:i===labels-1?right:x(n);
+      ctx.fillText(model.days[range.first+n].slice(5),px,height-20);}
+    return {left,right,count,estimated:!!panel.scale};
+  }
+
+  function paintOverview(canvas, model, range) {
+    const {ctx,width,height}=chartSize(canvas,43), pad=6, usable=width-2*pad;
+    const bars=model.year.bars, n=bars.length, x=i=>pad+usable*i/n;
+    ctx.fillStyle='#ecf1ed';ctx.fillRect(pad,4,usable,height-8);
+    ctx.strokeStyle='#91a49a';ctx.lineWidth=1;ctx.beginPath();let active=false;
+    bars.forEach((b,i)=>{if(b.high===null){active=false;return;}const py=6+(height-12)*((b.high+b.low)/2-topY)/(bottomY-topY);
+      if(active)ctx.lineTo(x(i+.5),py);else ctx.moveTo(x(i+.5),py);active=true;});ctx.stroke();
+    const a=x(range.first),z=x(range.last+1);ctx.fillStyle='rgba(43,100,75,.16)';ctx.fillRect(a,3,z-a,height-6);
+    ctx.strokeStyle='#426956';ctx.strokeRect(a,3.5,Math.max(1,z-a),height-7);
+    ctx.fillStyle='#426956';ctx.fillRect(a-1,10,3,height-20);ctx.fillRect(z-2,10,3,height-20);
+  }
+
+  const core={rangeFor,readPanel,readScaleLabel,choosePanel,bounds,priceAt,layouts};
+  if (typeof module !== 'undefined' && module.exports) module.exports=core;
+  if (typeof document === 'undefined') return;
+  const css = `
+  .kw[hidden],.kw-raw[hidden],#chart[hidden]{display:none!important}
+  .kw{margin:14px 0 12px;padding:20px 22px 12px;background:#fff;border:1px solid #d9e1d9;border-radius:12px;color:#24382d}
+  .kw *{box-sizing:border-box}.kw button,.kw input{font:inherit}.kw button{line-height:1.3}
+  .kw-header,.kw-tools,.kw-periods,.kw-forms,.kw-form,.kw-key,.kw-scale{display:flex;align-items:center;flex-wrap:wrap}
+  .kw-header{justify-content:space-between;gap:8px;margin-bottom:12px}.kw-header strong{font-size:clamp(16px,2.3vw,23px);letter-spacing:-.025em}
+  .kw-count,.kw-hint,.kw-key,.kw-scale{font-size:12px;color:#57695e}.kw-periods,.kw-forms,.kw-form{gap:6px}
+  .kw-tools{gap:10px 20px}.kw-forms{gap:10px 16px}.kw-periods button,.kw-form button{margin:0;padding:5px 9px;font-size:13px;border:1px solid #d1dbd3;border-radius:5px;background:#f9fbf8;color:#294335}
+  .kw-periods button[aria-pressed=true]{color:white;background:#294c3d;border-color:#294c3d}
+  .kw-form{margin:0;font-size:13px;color:#405448}.kw-form input{font-variant-numeric:tabular-nums;max-width:100%;height:30px;padding:2px 5px;background:white;border-color:#bdc9c0;border-radius:4px}
+  .kw-form input[type=number]{width:60px}.kw-form input[type=date]{width:126px}
+  .kw-error{display:block;font-size:13px;color:#a13c34;margin:4px 0}.kw-error:empty{display:none}
+  .kw-plot{position:relative}.kw canvas{box-sizing:border-box;display:block;width:100%;border:0;margin:0;background:transparent}
+  .kw canvas.kw-chart{height:310px}.kw canvas.kw-overview{height:43px;touch-action:none;cursor:ew-resize}
+  .kw-key{gap:12px;margin:10px 0 1px}.kw-key i{width:15px;height:2px;display:inline-block;vertical-align:middle;margin-right:4px}
+  .kw-scale{justify-content:space-between;gap:6px;font-variant-numeric:tabular-nums}.kw-scale span:nth-child(2){font-size:11px}
+  .kw-tip{pointer-events:none;position:absolute;z-index:1;max-width:94%;background:#f7faf6;color:#263b2f;box-shadow:0 1px 4px #0002;border:1px solid #cdd8ce;border-radius:4px;padding:3px 7px;font:12px/1.5 system-ui,sans-serif;white-space:nowrap}
+  .kw-raw{margin:10px 0;color:#4d6054;font-size:13px}.kw-raw summary{cursor:pointer}.kw-raw canvas{margin:8px 0}
+  @media(max-width:650px){.kw{padding:13px 9px 9px}.kw-tools{gap:10px}.kw-forms{flex-direction:column;align-items:flex-start}.kw-form input[type=date]{width:116px}.kw-header{align-items:flex-start}.kw-key{gap:7px}}
+  @media(max-width:395px){.kw-form input[type=date]{width:105px}.kw-form{gap:3px}.kw-scale span:nth-child(2){max-width:126px;text-align:center}.kw-tip{white-space:normal}}
+  `;
+  const sheet=document.createElement('style');sheet.textContent=css;document.head.append(sheet);
+  const raw=document.getElementById('chart'), legend=document.getElementById('legend');
+  if (!raw || !legend) return;
+  const view=document.createElement('section');view.className='kw';view.hidden=true;view.setAttribute('aria-label','自选日线窗口');
+  view.innerHTML=`
+    <div class="kw-header"><strong data-role="range"></strong><span class="kw-count" data-role="count"></span></div>
+    <div class="kw-tools">
+      <div class="kw-periods" role="group" aria-label="最近交易日数"></div>
+      <div class="kw-forms">
+        <form class="kw-form" data-role="recent" novalidate><label>最近 <input name="days" aria-label="自定义交易日数" type="number" min="1" step="1" inputmode="numeric" required></label><span>个交易日</span><button>应用</button></form>
+        <form class="kw-form" data-role="dates" novalidate><input name="from" aria-label="起始日期" type="date" required><span>至</span><input name="to" aria-label="结束日期" type="date" required><button>按日期查看</button></form>
+      </div>
+    </div>
+    <span class="kw-error" role="status" data-role="error"></span>
+    <div class="kw-key"><span><i style="background:#386f9e"></i>20 日均线</span><span><i style="background:#a16a23"></i>60 日均线</span><span data-role="scale"></span></div>
+    <div class="kw-plot"><canvas class="kw-chart" role="img"></canvas><span class="kw-tip" hidden></span></div>
+    <canvas class="kw-overview" role="img" aria-label="完整交易时间轴，可用上方日期输入框或拖动选区调整"></canvas>
+    <div class="kw-scale"><span data-role="start"></span><span>拖动两端调节，拖动选区平移</span><span data-role="end"></span></div>`;
+  raw.before(view);
+  const details=document.createElement('details'), summary=document.createElement('summary');
+  details.className='kw-raw';details.hidden=true;summary.textContent='查看原始 42 日和 252 日双图';
+  raw.before(details);details.append(summary,raw,legend);
+  const part=k=>view.querySelector('[data-role="'+k+'"]');
+  const chart=view.querySelector('.kw-chart'), overview=view.querySelector('.kw-overview'), tip=view.querySelector('.kw-tip');
+  const dates=part('dates'), recent=part('recent'), periodGroup=view.querySelector('.kw-periods');
+  let model=null, range=null, plot=null, drag=null, frame=0;
+  const presets=[5,20,42,60,120,252];
+  for(const n of presets){const b=document.createElement('button');b.type='button';b.dataset.days=n;b.textContent=n+' 日';periodGroup.append(b);}
+
+  function syncLink(){
+    const url=new URL(location.href);
+    for(const k of ['days','window','from','to'])url.searchParams.delete(k);
+    if(range.recent) url.searchParams.set('days',range.last-range.first+1);
+    else {url.searchParams.set('from',model.days[range.first]);url.searchParams.set('to',model.days[range.last]);}
+    history.replaceState(null,'',url);
+  }
+
+  function redraw(){
+    if(!model||!range||view.hidden)return;
+    plot=paintChart(chart,model,range);paintOverview(overview,model,range);
+    const n=range.last-range.first+1, text=model.days[range.first]+' — '+model.days[range.last];
+    part('range').textContent=text;
+    part('count').textContent=n+' 个交易日 · '+plot.count+' 根可见 K 线';
+    chart.setAttribute('aria-label',model.code+' '+text+'，'+n+' 个交易日');
+    part('scale').textContent=plot.estimated?'不复权对数轴 · 价格按原图估读':'不复权对数轴 · 沿用原图价格刻度';
+  }
+  function schedule(){if(!frame)frame=requestAnimationFrame(()=>{frame=0;redraw();});}
+  function setRange(next, save){
+    range=next;tip.hidden=true;part('error').textContent='';
+    dates.elements.from.value=model.days[next.first];dates.elements.to.value=model.days[next.last];
+    recent.elements.days.value=next.last-next.first+1;
+    for(const b of periodGroup.querySelectorAll('button'))b.setAttribute('aria-pressed',String(next.last===model.days.length-1 && Number(b.dataset.days)===next.last-next.first+1));
+    if(save)syncLink();
+    schedule();
+  }
+  function use(options){
+    if(!model)return;
+    try{setRange(rangeFor(model.days,options),true);}
+    catch(e){part('error').textContent=e.message;}
+  }
+  periodGroup.addEventListener('click',e=>{const b=e.target.closest('button[data-days]');if(b)use({days:b.dataset.days});});
+  recent.addEventListener('submit',e=>{e.preventDefault();if(!recent.elements.days.value){part('error').textContent='请输入交易日数。';return;}use({days:recent.elements.days.value});});
+  dates.addEventListener('submit',e=>{e.preventDefault();const from=dates.elements.from.value,to=dates.elements.to.value;
+    if(!from||!to){part('error').textContent='请选择起始日期和结束日期。';return;}use({from,to});});
+
+  function position(event){
+    const r=overview.getBoundingClientRect(), n=model.days.length;
+    return clamp((event.clientX-r.left-6)/Math.max(1,r.width-12)*n,0,n);
+  }
+  overview.addEventListener('pointerdown',e=>{
+    if(!model||e.button!==0||drag)return;
+    const pos=position(e), box=overview.getBoundingClientRect(), n=model.days.length;
+    const grab=Math.min(7*n/Math.max(1,box.width-12),Math.max(.35,(range.last-range.first+1)/3));
+    const a=range.first,b=range.last+1, at=clamp(Math.floor(pos),0,n-1);
+    const kind=Math.abs(pos-a)<=grab?'left':Math.abs(pos-b)<=grab?'right':pos>=a&&pos<b?'pan':'select';
+    drag={id:e.pointerId,origin:pos,first:range.first,last:range.last,anchor:at,kind};overview.setPointerCapture(e.pointerId);
+    if(kind==='select')setRange({first:at,last:at,recent:false},false);
+    e.preventDefault();
+  });
+  overview.addEventListener('pointermove',e=>{
+    if(!drag||drag.id!==e.pointerId)return;
+    const pos=position(e), end=model.days.length-1, at=clamp(Math.floor(pos),0,end);
+    let a=drag.first,b=drag.last;
+    if(drag.kind==='left')a=Math.min(b,clamp(Math.round(pos),0,end));
+    else if(drag.kind==='right')b=Math.max(a,clamp(Math.round(pos)-1,0,end));
+    else if(drag.kind==='pan'){const shift=clamp(Math.round(pos-drag.origin),-a,end-b);a+=shift;b+=shift;}
+    else {a=Math.min(drag.anchor,at);b=Math.max(drag.anchor,at);}
+    setRange({first:a,last:b,recent:false},false);
+  });
+  function endDrag(e){if(!drag||drag.id!==e.pointerId)return;drag=null;if(model&&range)syncLink();}
+  overview.addEventListener('pointerup',endDrag);overview.addEventListener('pointercancel',endDrag);overview.addEventListener('lostpointercapture',endDrag);
+  chart.addEventListener('pointermove',e=>{
+    if(!model||!range||!plot)return;
+    const box=chart.getBoundingClientRect(), px=e.clientX-box.left;
+    if(px<plot.left||px>plot.right){tip.hidden=true;return;}
+    const i=clamp(Math.floor((px-plot.left)/(plot.right-plot.left)*(range.last-range.first+1))+range.first,range.first,range.last);
+    const {panel,offset}=choosePanel(model,range.first);const b=panel.bars[i-offset];
+    let note=model.days[i];
+    if(b.high===null)note+=' · 无可见 K 线';
+    else if(panel.scale)note+=' · 图上低点约 '+numberLabel(priceAt(panel,b.low))+'，高点约 '+numberLabel(priceAt(panel,b.high));
+    tip.textContent=note;tip.hidden=false;tip.style.left=clamp(px+8,3,Math.max(3,box.width-tip.offsetWidth-6))+'px';tip.style.top='5px';
+  });
+  chart.addEventListener('pointerleave',()=>{tip.hidden=true;});
+  function clear(){
+    model=null;range=null;drag=null;plot=null;tip.hidden=true;view.hidden=true;details.hidden=true;
+  }
+  function attach(){
+    const source=raw.atlasWindowSource;if(!source){clear();return;}
+    clear();details.hidden=false;
+    if(raw.width!==1082||raw.height!==216||!Array.isArray(source.days)||source.days.length!==252){details.open=true;return;}
+    try{
+      const im=raw.getContext('2d').getImageData(0,0,raw.width,raw.height);
+      const rgb=(x,y)=>{const i=(y*im.width+x)*4;return im.data[i]*65536+im.data[i+1]*256+im.data[i+2];};
+      model={days:source.days,code:source.code,original:raw,year:readPanel(rgb,layouts.year),short:readPanel(rgb,layouts.short)};
+      const end=model.days.length-1;
+      recent.elements.days.max=end+1;
+      for(const field of [dates.elements.from,dates.elements.to]){field.min=model.days[0];field.max=model.days[end];}
+      part('start').textContent=model.days[0];part('end').textContent=model.days[end];
+      const q=new URL(location.href).searchParams;let initial,warning='';
+      try{initial=rangeFor(model.days,{days:q.get('days')??q.get('window'),from:q.get('from'),to:q.get('to')});}
+      catch(e){warning=e.message+' 已显示最近 42 个交易日。';initial=rangeFor(model.days);}
+      view.hidden=false;setRange(initial,false);if(warning)part('error').textContent=warning;
+    } catch(e){clear();details.hidden=false;details.open=true;console.warn('Window view unavailable',e);}
+  }
+  document.addEventListener('kline:window-clear',clear);document.addEventListener('kline:window-ready',attach);
+  if(typeof ResizeObserver!=='undefined')new ResizeObserver(schedule).observe(view);
+  else window.addEventListener('resize',schedule);
+  if(raw.atlasWindowSource)attach();
+})();
+</script>
+</html>
