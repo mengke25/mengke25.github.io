@@ -1,0 +1,552 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>K 线图集 · Mengke</title>
+<style>
+:root{--ink:#192e2a;--muted:#546c65;--line:#d9e3de;--accent:#155d49;--blue:#2569ad;--amber:#ac6416}
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+body{background:#f6f8f6;margin:0;color:var(--ink);font:15px/1.55 system-ui,"Microsoft YaHei",sans-serif;font-variant-numeric:tabular-nums}
+main{max-width:1240px;margin:auto;padding:24px 32px}
+h1,h2,p,form{margin:0}
+h1{font-size:24px;letter-spacing:.02em}
+h2{font-size:22px;line-height:1.4}
+header,.row,.controls,.summary,.tools,form,.legend,footer{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+header,.row,.summary,footer{justify-content:space-between}
+header{margin-bottom:22px}
+header small{letter-spacing:.12em;color:var(--accent);font-size:11px;font-weight:700;padding-left:12px;border-left:1px solid #b1c3ba}
+form{gap:7px}
+input,select,button,.button{font:inherit;font-size:14px;background:#fff;color:var(--ink);border:1px solid #becfc6;border-radius:7px;padding:7px 12px;min-height:36px}
+button,.button{cursor:pointer;line-height:1.3;display:inline-flex;align-items:center;justify-content:center;gap:7px;text-decoration:none;white-space:nowrap}
+button:disabled{opacity:.48;cursor:default}
+button:not(:disabled):hover,.button:hover{background:#e5f1e9;border-color:#659681}
+.primary,button[aria-pressed="true"]{background:var(--accent);color:white;border-color:var(--accent)}
+button.primary:not(:disabled):hover,button[aria-pressed="true"]:hover{background:#0c4636}
+:focus-visible{outline:3px solid #86bfad;outline-offset:2px}
+a{color:var(--accent)}
+#query{width:208px}
+#matches{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}
+#matches:empty{display:none}
+#marketNote,#status,footer,.muted,.legend,.scale{color:var(--muted);font-size:13px}
+#status{margin-top:8px}
+#status:empty{display:none}
+#sheet{margin-top:10px;border:1px solid var(--line);border-radius:13px;background:#fff;padding:20px 24px 12px}
+.summary{align-items:flex-start;margin-bottom:18px}
+#range{display:block;font-weight:600;margin-top:4px}
+#count{margin-left:10px;font-weight:400}
+.controls{gap:10px 18px;padding:13px 0;border-block:1px solid var(--line)}
+.controls form,.tools{gap:5px}
+.controls button,.controls input{font-size:13px;min-height:32px;padding:5px 9px}
+.controls input[type=number]{width:65px}
+.controls input[type=date]{width:132px}
+.legend{gap:16px;margin-top:12px}
+.legend .ma::before{content:"";display:inline-block;width:18px;height:2px;border-radius:2px;background:currentColor;vertical-align:middle;margin-right:5px}
+#readout{font-size:13px;min-height:23px;margin:8px 0 2px;color:#223936;line-height:1.75}
+#readout span{display:inline-block;margin-right:16px;white-space:nowrap}
+#readout b{font-weight:600}
+#error{color:#a0372c;margin:8px 0}
+#error:empty{display:none}
+canvas{display:block;width:100%;height:auto}
+#chart{height:394px;cursor:crosshair;touch-action:pan-y}
+#overview{height:48px;cursor:ew-resize;touch-action:none}
+.scale{font-size:12px;display:flex;justify-content:space-between;gap:8px;margin:3px 5px 2px}
+details{margin:14px 0 0;font-size:13px;color:var(--muted)}
+details summary{cursor:pointer}
+#raw{margin:10px 0;border:1px solid var(--line)}
+footer{margin-top:18px;font-size:12px}
+#preview img{width:100%;display:block;border:1px solid var(--line);margin-top:14px}
+#capture{width:1280px;height:740px;background:white}
+#preview{max-width:1450px;margin:auto;padding:12px}
+@media(max-width:800px){
+ main{padding:18px 12px}header{margin-bottom:14px}#form{width:100%}#query{min-width:0;flex:1}
+ #sheet{padding:14px 10px 10px}h2{font-size:19px}#chart{height:340px}.legend{gap:6px 12px}
+ .controls input[type=date]{width:123px;font-size:12px;padding:4px}
+ #readout span{margin-right:9px}#readout{min-height:48px}
+ #count{display:block;margin:0}.scale{font-size:11px}.scale span:nth-child(2){text-align:center}
+}
+@media(max-width:430px){
+ #form>*{padding:6px 8px}#pool{max-width:106px}
+ .controls input[type=date]{width:109px}
+ .controls button{padding:5px 7px}
+ .tools{gap:4px}
+}
+</style>
+</head>
+<body>
+<main id="app">
+ <header>
+  <div class="row"><h1>K 线图集</h1><small>MENGKE</small></div>
+  <form id="form">
+   <select id="pool" aria-label="市场或股票池"><option value="csi300">沪深 300</option><option value="cn">A 股</option><option value="us">美股证券</option></select>
+   <input id="query" aria-label="证券代码或名称" placeholder="证券代码或名称" autocomplete="off">
+   <button class="primary">查图</button>
+  </form>
+ </header>
+ <p id="marketNote" aria-live="polite">读取最新行情…</p>
+ <div id="matches"></div>
+ <p id="status" role="status"></p>
+ <section id="sheet" hidden aria-label="自选日线窗口">
+  <div class="summary">
+   <div><h2 id="identity"></h2><div id="range"><span id="datesText"></span><span class="muted" id="count"></span></div></div>
+   <div class="tools">
+    <button id="copy">复制链接</button>
+    <a id="previewLink" class="button" target="_blank" rel="noopener">预览图片</a>
+    <button id="exportPNG" class="primary" disabled><svg width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 2v11m-5-5 5 5 5-5M3 14v3h14v-3"/></svg>导出 PNG</button>
+   </div>
+  </div>
+  <div class="controls">
+   <div class="tools" role="group" aria-label="最近交易日数" id="presets"></div>
+   <form id="recent" novalidate><span>最近</span><input type="number" name="days" aria-label="自定义交易日数" min="1" max="252" step="1" required>日<button>应用</button></form>
+   <form id="dates" novalidate><input type="date" name="from" aria-label="起始日期" required>至<input type="date" name="to" aria-label="结束日期" required><button>按日期查看</button></form>
+  </div>
+  <p role="alert" id="error"></p>
+  <div class="legend"><span id="basis"></span><span class="ma" style="color:var(--blue)" id="ma20">MA20</span><span class="ma" style="color:var(--amber)" id="ma60">MA60</span></div>
+  <div id="readout"></div>
+  <canvas id="chart" role="img" tabindex="0"></canvas>
+  <canvas id="overview" role="img" aria-label="完整交易时间轴，可拖动选区和两端调整区间"></canvas>
+  <div class="scale"><span id="begin"></span><span>拖动两端调整区间 · 拖动选区平移</span><span id="end"></span></div>
+ </section>
+ <details id="details" hidden><summary>查看原始 42 日和 252 日双图</summary>
+  <canvas id="raw" hidden></canvas><p id="rawNote"></p><a id="original">打开整张拼图</a>
+ </details>
+ <footer><span>日线采用交易所当地日期，缺报日留空。均线按连续有效交易日计算。</span><a id="manifestLink" href="../kline-atlas/manifest.json">图集索引 JSON</a></footer>
+</main>
+<section id="preview" hidden><div class="row"><a id="back">返回交互图</a><a id="save" class="button primary">下载 PNG</a></div><img id="output" alt="所选日期的日 K 线图"></section>
+<script id="window-viewer">
+(() => {
+ 'use strict';
+ const clamp=(v,l,h)=>Math.max(l,Math.min(h,v));
+ const style={up:'#be3b40',down:'#10765e',flat:'#475a57',ma20:'#2569ad',ma60:'#ac6416',ink:'#192e2a',muted:'#536b64',grid:'#e1e9e5'};
+ const price=n=>n==null?'—':String(n);
+ const label=n=>n>=1000000||n<.0001?n.toExponential(3):String(+n.toPrecision(6));
+ const volume=n=>n==null?'—':n.toLocaleString('zh-CN',{maximumFractionDigits:10});
+ const scaleVol=n=>n>=1e8?+(n/1e8).toFixed(2)+'亿':n>=1e4?+(n/1e4).toFixed(2)+'万':String(+n.toPrecision(4));
+ function validDate(value){
+   if(!/^\d{4}-\d\d-\d\d$/.test(value||''))return false;
+   const d=new Date(value+'T00:00:00Z');
+   return Number.isFinite(+d)&&d.toISOString().slice(0,10)===value;
+ }
+ function rangeFor(days,options={}){
+   const {from,to}=options, n=days.length;
+   const count=options.days==null||options.days===''?Math.min(42,n):Number(options.days);
+   if(!Number.isInteger(count)||count<1||count>n)throw Error('请输入 1 到 '+n+' 之间的整数交易日数。');
+   if((from&&!validDate(from))||(to&&!validDate(to)))throw Error('请填写正确的日期。');
+   if(from&&to&&from>to)throw Error('起始日期不能晚于结束日期。');
+   if((from&&from<days[0])||(to&&to>days[n-1]))throw Error('可选范围为 '+days[0]+' 至 '+days[n-1]+'。');
+   let last=n-1;
+   while(to&&last>=0&&days[last]>to)last--;
+   let first=from?days.findIndex(d=>d>=from):Math.max(0,last-count+1);
+   if(last<0||first<0||first>last)throw Error('所选区间没有交易日。');
+   return {first,last,recent:!from&&!to};
+ }
+ function barsFor(days,series){
+   if(!Array.isArray(series)||!series.length)throw Error('没有找到日线。');
+   const map=new Map(days.map((d,i)=>[d,i])),bars=days.map(()=>null);
+   let prev=-1;
+   for(const row of series){
+     if(!Array.isArray(row)||row.length!==6)throw Error('日线字段不完整。');
+     const [day,open,high,low,close,vol]=row,i=map.get(day);
+     if(i===undefined||i<=prev||![open,high,low,close].every(Number.isFinite)||low<=0||
+        low>Math.min(open,close)||high<Math.max(open,close)||(vol!==null&&(!Number.isFinite(vol)||vol<0)))
+       throw Error('日线日期或数值无效。');
+     bars[i]={day,open,high,low,close,volume:vol,dir:close>open?'up':close<open?'down':'flat'};
+     prev=i;
+   }
+   for(const period of [20,60]){
+     let streak=0;
+     for(let i=0;i<bars.length;i++){
+       if(!bars[i]){streak=0;continue;}
+       if(++streak<period)continue;
+       let total=0;
+       for(let j=i+1-period;j<=i;j++)total+=bars[j].close;
+       bars[i]['ma'+period]=total/period;
+     }
+   }
+   return bars;
+ }
+ function statsFor(model,range){
+   const visible=model.bars.slice(range.first,range.last+1),valid=visible.filter(Boolean);
+   const from=model.days[range.first],to=model.days[range.last];
+   return {visible,valid,from,to,last:valid[valid.length-1],text:from+' — '+to,
+           count:visible.length+' 个交易日 · '+valid.length+' 根 K 线'};
+ }
+ if(typeof module!=='undefined'&&module.exports)module.exports={rangeFor,barsFor,statsFor};
+ if(typeof document==='undefined')return;
+ const $=id=>document.getElementById(id);
+ const base=new URL('../kline-atlas/',location.href);
+ const initial=new URL(location.href).searchParams;
+ const capture=initial.get('view')==='capture';
+ const preview=capture||initial.get('view')==='png';
+ const unit=m=>m.volume_unit==='lots'?'手':'股';
+ const money=m=>m.currency==='CNY'?'元':'美元';
+ const family='system-ui,"Microsoft YaHei","PingFang SC",sans-serif';
+ const font=(size,weight=400)=>weight+' '+size+'px '+family;
+ function line(c,x,y,u,v,color,width=1){
+   c.beginPath();c.lineWidth=width;c.strokeStyle=color;c.moveTo(x,y);c.lineTo(u,v);c.stroke();
+ }
+ function surface(canvas,h){
+   const w=Math.max(240,Math.floor(canvas.getBoundingClientRect().width)),r=Math.min(3,window.devicePixelRatio||1);
+   canvas.width=Math.round(w*r);canvas.height=Math.round(h*r);
+   const c=canvas.getContext('2d');c.setTransform(canvas.width/w,0,0,canvas.height/h,0,0);
+   return {c,w,h};
+ }
+ function paint(c,w,h,model,range,exporting=false,hover=-1){
+   const s=statsFor(model,range),{visible,valid}=s;
+   const fs=exporting?15:w<500?10:12;
+   const left=exporting?14:7,right=w-(exporting?108:w<500?66:88),top=14,floor=Math.floor(h*.68),volTop=floor+28,volBottom=h-(exporting?37:28);
+   const step=(right-left)/visible.length,body=Math.min(exporting?26:19,Math.max(.65,step*.64)),x=i=>left+step*(i+.5);
+   let lo=Infinity,hi=-Infinity,vmax=0;
+   for(const b of valid){
+     lo=Math.min(lo,b.low);hi=Math.max(hi,b.high);vmax=Math.max(vmax,b.volume||0);
+   }
+   // Keep near-flat and one-day price ranges readable even if a long average is far away.
+   if(!valid.length){lo=1;hi=2;}
+   const center=(Math.log(lo)+Math.log(hi))/2,extent=Math.max(.003,(Math.log(hi)-Math.log(lo))*.57);
+   const upper=center+extent,lower=center-extent;
+   const y=val=>top+(upper-Math.log(val))/(upper-lower)*(floor-top);
+   c.save();c.fillStyle='#fff';c.fillRect(0,0,w,h);c.font=font(fs);c.textBaseline='middle';
+   for(let i=0;i<=5;i++){
+     const py=top+(floor-top)*i/5;
+     line(c,left,py,right,py,style.grid);
+     c.textAlign='left';c.fillStyle=style.muted;
+     if(valid.length)c.fillText(label(Math.exp(upper-(upper-lower)*i/5)),right+7,py,w-right-9);
+   }
+   line(c,left,volBottom,right,volBottom,style.grid);
+   line(c,left,volTop,right,volTop,style.grid);
+   c.fillStyle=style.muted;c.fillText('量（'+unit(model.market)+'）',right+7,volTop);
+   if(vmax)c.fillText(scaleVol(vmax),right+7,volTop+20,w-right-8);
+   visible.forEach((b,i)=>{
+     if(!b)return;
+     const color=style[b.dir],px=x(i),op=y(b.open),cl=y(b.close);
+     c.fillStyle=color;
+     line(c,px,y(b.high),px,y(b.low),color,Math.max(.65,Math.min(exporting?1.65:1.25,step*.22)));
+     c.fillRect(px-body/2,Math.min(op,cl),body,Math.max(1,Math.abs(op-cl)));
+     if(b.volume>0&&vmax){
+       const vh=Math.max(.7,b.volume/vmax*(volBottom-volTop));
+       c.globalAlpha=.65;c.fillRect(px-body/2,volBottom-vh,body,vh);c.globalAlpha=1;
+     }
+   });
+   c.save();c.beginPath();c.rect(left,top,right-left,floor-top);c.clip();
+   for(const key of ['ma20','ma60']){
+     c.strokeStyle=style[key];c.lineWidth=exporting?1.9:1.45;c.beginPath();let active=false;
+     visible.forEach((b,i)=>{
+       if(b?.[key]==null){active=false;return;}
+       if(active)c.lineTo(x(i),y(b[key]));else c.moveTo(x(i),y(b[key]));
+       active=true;
+     });c.stroke();
+   }
+   c.restore();
+   const ticks=Math.min(visible.length,Math.max(2,Math.min(7,Math.floor((right-left)/(exporting?128:85)))));
+   for(let i=0;i<ticks;i++){
+     const j=ticks===1?0:Math.round(i*(visible.length-1)/(ticks-1));
+     const first=ticks>1&&i===0,last=ticks>1&&i===ticks-1;
+     c.fillStyle=style.muted;c.textAlign=first?'left':last?'right':'center';
+     const date=model.days[range.first+j];
+     c.fillText(exporting||w>800?date:date.slice(5),first?left:last?right:x(j),h-(exporting?14:10));
+   }
+   if(!valid.length){
+     c.font=font(16);c.fillStyle=style.muted;c.textAlign='center';
+     c.fillText('所选交易日内没有有效行情。',(left+right)/2,(top+floor)/2);
+   }
+   if(hover>=0&&hover<visible.length){
+     const px=x(hover);c.setLineDash([4,4]);line(c,px,top,px,volBottom,'#6a857d');
+     const b=visible[hover];
+     if(b){line(c,left,y(b.close),right,y(b.close),'#78978e');c.beginPath();c.arc(px,y(b.close),3.6,0,2*Math.PI);c.fillStyle=style[b.dir];c.fill();}
+   }
+   c.restore();return {left,right,step};
+ }
+ function paintOverview(canvas,model,range){
+   const {c,w,h}=surface(canvas,48),bars=model.bars,n=bars.length,x=i=>6+(w-12)*i/n;
+   const closes=bars.filter(Boolean).map(b=>Math.log(b.close)),lo=Math.min(...closes),hi=Math.max(...closes);
+   c.fillStyle='#eef3f0';c.fillRect(6,4,w-12,h-8);
+   c.strokeStyle='#7b958c';c.lineWidth=1.1;c.beginPath();let active=false;
+   bars.forEach((b,i)=>{
+     if(!b){active=false;return;}
+     const py=hi===lo?h/2:8+(h-16)*(hi-Math.log(b.close))/(hi-lo);
+     if(active)c.lineTo(x(i+.5),py);else c.moveTo(x(i+.5),py);
+     active=true;
+   });c.stroke();
+   const a=x(range.first),z=x(range.last+1);
+   c.fillStyle='rgba(19,100,77,.15)';c.fillRect(a,3,z-a,h-6);
+   c.strokeStyle='#247158';c.strokeRect(a,3.5,Math.max(1,z-a),h-7);
+   c.fillStyle='#155d49';for(const p of [a,z]){c.fillRect(p-2.5,9,5,h-18);line(c,p,19,p,h-19,'#fff');}
+ }
+ function describe(b,unitText){
+   return [['开',price(b.open)],['高',price(b.high)],['低',price(b.low)],['收',price(b.close)],['成交量',volume(b.volume)+' '+unitText]];
+ }
+ function renderPNG(model,range){
+   const s=statsFor(model,range);
+   if(!s.last)throw Error('区间内没有有效日线，无法导出。');
+   const w=1280,h=740,canvas=document.createElement('canvas');
+   canvas.width=w*2;canvas.height=h*2;
+   const c=canvas.getContext('2d');c.scale(2,2);
+   c.fillStyle='#fff';c.fillRect(0,0,w,h);
+   c.fillStyle=style.ink;c.font=font(29,700);c.fillText(model.title,36,47,700);
+   c.textAlign='right';c.font=font(21,600);c.fillText(s.text,w-36,45);
+   c.font=font(15);c.fillStyle=style.muted;c.fillText(s.count,w-36,76);
+   c.textAlign='left';c.fillText(model.description,36,76);
+   c.fillStyle='#f2f7f4';c.fillRect(36,94,w-72,48);
+   c.fillStyle=style.ink;c.font=font(16,600);
+   c.fillText(s.last.day+'    '+describe(s.last,unit(model.market)).map(([k,v])=>k+'  '+v).join('      '),48,124,1168);
+   c.save();c.translate(28,153);paint(c,w-56,528,model,range,true);c.restore();
+   line(c,36,690,w-36,690,style.grid);
+   c.font=font(14,600);
+   for(const [x,key] of [[36,'ma20'],[147,'ma60']]){
+     line(c,x,714,x+25,714,style[key],2.5);c.fillStyle=style[key];c.fillText(key.toUpperCase(),x+31,719);
+   }
+   c.fillStyle=style.muted;c.font=font(14);c.fillText('红涨绿跌 · 缺报留空 · 均线按连续交易日计算',263,719);
+   c.textAlign='right';c.fillText('Mengke   /   K 线图集     ·     行情截至 '+model.market.as_of,w-36,719);
+   const safe=model.code.replace(/[^A-Za-z0-9._-]/g,'_');
+   return {filename:safe+'_'+s.from+'_'+s.to+'.png',canvas};
+ }
+ const pool=$('pool'),query=$('query'),dates=$('dates'),recent=$('recent'),chart=$('chart'),overview=$('overview');
+ const catalogs=new Map();
+ let manifest,market,rows=[],model,range,plot,drag,frame=0,hover=-1,catalogVersion=0,selectionVersion=0;
+ function parseCsv(s){
+   const rows=[];let row=[],value='',quoted=false;
+   for(let i=0;i<s.length;i++){
+     const c=s[i];
+     if(c==='"'){if(quoted&&s[i+1]==='"'){value+='"';i++;}else quoted=!quoted;}
+     else if(c===','&&!quoted){row.push(value);value='';}
+     else if(c==='\n'&&!quoted){row.push(value);rows.push(row);row=[];value='';}
+     else if(c!=='\r'||quoted)value+=c;
+   }
+   if(row.length||value){row.push(value);rows.push(row);}return rows;
+ }
+ async function fetchBytes(path){
+   const url=new URL(path,base);
+   if(path==='manifest.json')url.searchParams.set('t',Date.now());
+   const response=await fetch(url,{cache:path==='manifest.json'?'no-store':'default'});
+   if(!response.ok)throw Error('读取失败 '+response.status+'，请刷新图集。');
+   const bytes=await response.arrayBuffer();
+   const expected=path.match(/-([0-9a-f]{16})\./)?.[1];
+   if(expected){
+     const hash=new Uint8Array(await crypto.subtle.digest('SHA-256',bytes));
+     const actual=Array.from(hash.slice(0,8),v=>v.toString(16).padStart(2,'0')).join('');
+     if(actual!==expected)throw Error('行情文件校验失败，请刷新网页。');
+   }
+   return bytes;
+ }
+ async function readText(path){
+   const data=await fetchBytes(path);
+   if(!path.endsWith('.gz'))return new TextDecoder().decode(data);
+   return new Response(new Blob([data]).stream().pipeThrough(new DecompressionStream('gzip'))).text();
+ }
+ async function readCatalog(path){
+   if(!catalogs.has(path)){
+     const [header,...body]=parseCsv(await readText(path));
+     catalogs.set(path,body.filter(a=>a.length===header.length).map(a=>Object.fromEntries(header.map((key,i)=>[key,a[i]]))));
+   }
+   return catalogs.get(path);
+ }
+ function clear(){
+   selectionVersion++;model=range=drag=plot=null;hover=-1;
+   $('sheet').hidden=$('details').hidden=$('raw').hidden=true;
+   $('details').open=false;$('matches').replaceChildren();$('error').textContent='';
+   $('exportPNG').disabled=true;document.body.removeAttribute('data-ready');
+ }
+ function fail(e){$('status').textContent=e.message||String(e);document.body.dataset.ready='error';}
+ async function change(){
+   const ticket=++catalogVersion,choice=pool.value;clear();market=null;rows=[];
+   const m=manifest.markets[choice==='us'?'us':'cn'],g=choice==='csi300'?m.csi300:m;
+   $('status').textContent='';$('marketNote').textContent='正在读取市场目录…';
+   if(!g){$('marketNote').textContent='本期缺少对应日期的成分表。';fail(Error('请选择其他市场。'));return;}
+   const items=await readCatalog(g.catalog);
+   if(ticket!==catalogVersion)return;
+   rows=items;market=m;
+   $('marketNote').textContent='行情截至 '+m.as_of+'　·　当日有报价 '+g.current.toLocaleString()+' / '+g.count.toLocaleString()+' 只　·　最近 '+m.sessions.length+' 个交易日';
+   await search();
+ }
+ async function search(){
+   clear();const id=selectionVersion,term=query.value.trim().toUpperCase();
+   if(!market)return;
+   const code=rows.find(r=>r.code.toUpperCase()===term);
+   const match=code||(term&&rows.find(r=>r.name===term||(/^\d{6}$/.test(term)&&r.code.split('.')[0]===term)));
+   if(match){try{await select(match,id);}catch(e){if(id===selectionVersion)fail(e);}return;}
+   const hits=term?rows.filter(r=>(r.code+' '+r.name).toUpperCase().includes(term)):rows.filter(r=>r.last===market.as_of);
+   $('status').textContent=term?'匹配 '+hits.length+' 只，请选择证券。':'选择证券查看日线，或输入代码和名称查找。';
+   for(const r of hits.slice(0,term?30:12)){
+     const button=document.createElement('button');button.textContent=[r.code,r.name].filter(Boolean).join(' ');
+     button.onclick=()=>{query.value=r.code;search().catch(fail);};$('matches').append(button);
+   }
+   if(preview)fail(Error('未找到指定证券。'));
+ }
+ async function select(row,id){
+   const m=market,pg=Number(row.sheet);
+   $('status').textContent='正在读取 '+row.code+' 的日线…';
+   if(!m.quotes?.[pg]||m.quote_fields?.join()!=='date,open,high,low,close,volume')throw Error('当前版本尚未提供日线，请刷新后再试。');
+   const chunk=JSON.parse(await readText(m.quotes[pg]));
+   if(id!==selectionVersion)return;
+   const data=chunk[row.code],days=m.sessions,bars=barsFor(days,data);
+   if(days[days.length-1]!==m.as_of||data.length!==Number(row.bars)||data[data.length-1][0]!==row.last)throw Error('行情日与图集索引不符。');
+   const title=[row.name,row.code].filter(Boolean).join('  ');
+   const description=(m.currency==='CNY'?'A 股':'美股')+' · 日线 · 不复权 · 对数坐标 · 价格（'+money(m)+'） · 成交量（'+unit(m)+'）';
+   model={market:m,days,code:row.code,bars,title,description,row,src:m.sheets[pg]};
+   const params=new URL(location.href).searchParams;
+   const request={days:params.get('days')??params.get('window'),from:params.get('from'),to:params.get('to')};
+   let chosen,warning='';
+   try{chosen=rangeFor(days,request);}
+   catch(e){if(preview)throw e;chosen=rangeFor(days);warning=e.message+' 已恢复最近 42 个交易日。';}
+   if(preview){
+     const offer=renderPNG(model,chosen);
+     const back=new URL(location.href);back.searchParams.delete('view');back.searchParams.delete('version');
+     if(capture){
+       const canvas=offer.canvas,s=statsFor(model,chosen);
+       canvas.id='capture';canvas.setAttribute('role','img');canvas.setAttribute('aria-label',title+' '+s.text);
+       Object.assign(canvas.dataset,{code:row.code,from:s.from,to:s.to,count:s.valid.length,last:s.last.day});
+       document.body.append(canvas);
+     }else{
+       const url=offer.canvas.toDataURL('image/png');
+       $('back').href=back.href;$('save').href=url;$('save').download=offer.filename;
+       const img=$('output');img.alt=title+' '+statsFor(model,chosen).text;img.src=url;
+       await img.decode();if(id!==selectionVersion)return;
+       $('preview').hidden=false;
+     }
+     $('app').hidden=true;
+     document.body.dataset.version=manifest.version;document.body.dataset.ready='png';return;
+   }
+   $('identity').textContent=title;$('basis').textContent=description;query.value=row.code;
+   $('status').textContent=row.last!==m.as_of?'该证券最后报价日为 '+row.last+'，之后缺报的交易日留空。':'';
+   $('sheet').hidden=false;$('details').hidden=false;$('original').href=new URL(model.src,base).href;
+   $('begin').textContent=days[0];$('end').textContent=m.as_of;
+   for(const input of [dates.elements.from,dates.elements.to]){input.min=days[0];input.max=m.as_of;}
+   recent.elements.days.max=days.length;
+   setRange(chosen,true);if(warning)$('error').textContent=warning;
+   document.body.dataset.ready='chart';
+ }
+ $('details').addEventListener('toggle',async()=>{
+   if(!model||!$('details').open||!$('raw').hidden)return;
+   const current=model,raw=$('raw');$('rawNote').textContent='正在加载原图…';
+   try{
+     const img=await createImageBitmap(new Blob([await fetchBytes(current.src)],{type:'image/webp'}));
+     if(current!==model){img.close();return;}
+     const [w,h]=manifest.cell,n=+current.row.slot;raw.width=w;raw.height=h;
+     raw.getContext('2d').drawImage(img,n%manifest.columns*w,Math.floor(n/manifest.columns)*h,w,h,0,0,w,h);
+     img.close();raw.hidden=false;
+     $('rawNote').textContent='原图左侧为 252 个交易日，右侧为最近 42 个交易日。';
+   }catch(e){if(current===model)$('rawNote').textContent=e.message;}
+ });
+ function syncLink(){
+   if(!model||!range)return;
+   const url=new URL(location.href);
+   for(const key of ['days','window','from','to','version','view'])url.searchParams.delete(key);
+   url.searchParams.set('pool',pool.value);url.searchParams.set('code',model.code);
+   if(range.recent)url.searchParams.set('days',range.last-range.first+1);
+   else{url.searchParams.set('from',model.days[range.first]);url.searchParams.set('to',model.days[range.last]);}
+   history.replaceState(null,'',url);
+   url.searchParams.set('view','png');$('previewLink').href=url.href;
+ }
+ function readout(s){
+   const day=hover<0?s.last?.day:model.days[range.first+hover];
+   const bar=hover<0?s.last:s.visible[hover];
+   const out=$('readout');out.replaceChildren();
+   for(const k of [20,60]){
+     const value=bar?.['ma'+k];
+     $('ma'+k).textContent='MA'+k+' '+(value==null?'—':label(value));
+   }
+   if(!bar){out.textContent=day?day+'　无报价':'当前区间没有有效日线。';return;}
+   const items=[['',day],...describe(bar,unit(model.market))];
+   for(const [key,value] of items){
+     const el=document.createElement('span'),bold=document.createElement('b');
+     el.textContent=key?key+' ':'';bold.textContent=value;if(key==='收')bold.style.color=style[bar.dir];
+     el.append(bold);out.append(el);
+   }
+ }
+ function redraw(){
+   if(!model||!range||$('sheet').hidden)return;
+   const s=statsFor(model,range),{c,w,h}=surface(chart,chart.clientHeight);
+   plot=paint(c,w,h,model,range,false,hover);paintOverview(overview,model,range);
+   $('datesText').textContent=s.text;$('count').textContent=s.count;
+   chart.setAttribute('aria-label',model.code+' '+s.text+'，'+s.count);
+   $('exportPNG').disabled=!s.last;$('previewLink').hidden=!s.last;readout(s);
+ }
+ function schedule(){if(!frame)frame=requestAnimationFrame(()=>{frame=0;redraw();});}
+ function setRange(next,save){
+   range=next;hover=-1;$('error').textContent='';
+   dates.elements.from.value=model.days[next.first];dates.elements.to.value=model.days[next.last];
+   recent.elements.days.value=next.last-next.first+1;
+   for(const b of $('presets').children)b.setAttribute('aria-pressed',String(next.last===model.days.length-1&&Number(b.dataset.days)===next.last-next.first+1));
+   if(save)syncLink();schedule();
+ }
+ function use(opts){
+   if(!model)return;
+   try{setRange(rangeFor(model.days,opts),true);}
+   catch(e){$('error').textContent=e.message;}
+ }
+ for(const n of [5,20,42,60,120,252]){
+   const b=document.createElement('button');b.type='button';b.dataset.days=n;b.textContent=n+' 日';b.onclick=()=>use({days:n});$('presets').append(b);
+ }
+ recent.onsubmit=e=>{e.preventDefault();use({days:recent.elements.days.value||0});};
+ dates.onsubmit=e=>{
+   e.preventDefault();const from=dates.elements.from.value,to=dates.elements.to.value;
+   if(!from||!to){$('error').textContent='请填写起止日期。';return;}
+   use({from,to});
+ };
+ $('copy').onclick=async()=>{
+   syncLink();
+   try{await navigator.clipboard.writeText(location.href);$('copy').textContent='已复制';setTimeout(()=>{$('copy').textContent='复制链接';},1500);}
+   catch{$('error').textContent='请复制浏览器地址栏中的链接。';}
+ };
+ $('exportPNG').onclick=()=>{
+   try{
+     const offer=renderPNG(model,range),a=document.createElement('a');
+     a.href=offer.canvas.toDataURL('image/png');a.download=offer.filename;document.body.append(a);a.click();a.remove();
+   }catch(e){$('error').textContent=e.message;}
+ };
+ function position(event){
+   const box=overview.getBoundingClientRect();
+   return clamp((event.clientX-box.left-6)/Math.max(1,box.width-12)*model.days.length,0,model.days.length);
+ }
+ overview.addEventListener('pointerdown',e=>{
+   if(!model||e.button!==0||drag)return;
+   const pos=position(e),n=model.days.length,box=overview.getBoundingClientRect();
+   const grab=Math.min(8*n/Math.max(1,box.width-12),Math.max(.35,(range.last-range.first+1)/3));
+   const a=range.first,b=range.last+1,at=clamp(Math.floor(pos),0,n-1);
+   const kind=Math.abs(pos-a)<=grab?'left':Math.abs(pos-b)<=grab?'right':pos>=a&&pos<b?'pan':'select';
+   drag={id:e.pointerId,origin:pos,first:a,last:b-1,anchor:at,kind};overview.setPointerCapture(e.pointerId);
+   if(kind==='select')setRange({first:at,last:at,recent:false},false);
+   e.preventDefault();
+ });
+ overview.addEventListener('pointermove',e=>{
+   if(!drag||drag.id!==e.pointerId)return;
+   const pos=position(e),end=model.days.length-1,at=clamp(Math.floor(pos),0,end);
+   let a=drag.first,b=drag.last;
+   if(drag.kind==='left')a=Math.min(b,clamp(Math.round(pos),0,end));
+   else if(drag.kind==='right')b=Math.max(a,clamp(Math.round(pos)-1,0,end));
+   else if(drag.kind==='pan'){const shift=clamp(Math.round(pos-drag.origin),-a,end-b);a+=shift;b+=shift;}
+   else{a=Math.min(drag.anchor,at);b=Math.max(drag.anchor,at);}
+   setRange({first:a,last:b,recent:false},false);
+ });
+ function endDrag(e){if(!drag||drag.id!==e.pointerId)return;drag=null;syncLink();}
+ for(const type of ['pointerup','pointercancel','lostpointercapture'])overview.addEventListener(type,endDrag);
+ function point(e){
+   if(!model||!plot)return;
+   const px=e.clientX-chart.getBoundingClientRect().left;
+   const next=px<plot.left||px>plot.right?-1:clamp(Math.floor((px-plot.left)/plot.step),0,range.last-range.first);
+   if(hover!==next){hover=next;schedule();}
+ }
+ chart.addEventListener('pointermove',point);chart.addEventListener('pointerdown',point);
+ chart.addEventListener('pointerleave',e=>{if(e.pointerType!=='touch'){hover=-1;schedule();}});
+ chart.addEventListener('keydown',e=>{
+   if(!model||!['ArrowLeft','ArrowRight','Escape'].includes(e.key))return;
+   e.preventDefault();
+   const end=range.last-range.first;
+   hover=e.key==='Escape'?-1:clamp((hover<0?end:hover)+(e.key==='ArrowLeft'?-1:1),0,end);schedule();
+ });
+ if(typeof ResizeObserver!=='undefined')new ResizeObserver(schedule).observe($('sheet'));
+ else window.addEventListener('resize',schedule);
+ $('form').onsubmit=e=>{e.preventDefault();search().catch(fail);};
+ pool.onchange=()=>{query.value='';if(manifest)change().catch(fail);};
+ (async()=>{
+   manifest=JSON.parse(await readText('manifest.json'));
+   if(initial.get('version')&&initial.get('version')!==manifest.version)throw Error('图集已更新，请重新读取日期和版本。');
+   if(['cn','us','csi300'].includes(initial.get('pool')))pool.value=initial.get('pool');
+   else if(!manifest.markets.cn.csi300)pool.value='cn';
+   query.value=initial.get('code')||'';await change();
+ })().catch(fail);
+})();
+</script>
+</body>
+</html>
